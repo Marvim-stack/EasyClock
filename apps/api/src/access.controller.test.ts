@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { HttpException, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -44,6 +45,7 @@ class TestApp {}
 
 test('HTTP: autenticação, cookies, renovação, isolamento, e-mail, CSRF e erros do Supabase', { timeout: 15000 }, async t => {
   const provider = 'https://test-project.supabase.co';
+  const expiredConfirmationFixture = randomUUID();
   const idA = '11111111-1111-4111-8111-111111111111';
   const idB = '22222222-2222-4222-8222-222222222222';
   const identity = (id = idA) => ({ id, email: id === idA ? 'pessoa@example.test' : 'outra@example.test', aud: 'authenticated', role: 'authenticated', created_at: '2026-01-01T00:00:00Z', email_confirmed_at: '2026-01-01T00:01:00Z', user_metadata: { name: 'Pessoa', role: 'admin' }, app_metadata: {} });
@@ -79,7 +81,7 @@ test('HTTP: autenticação, cookies, renovação, isolamento, e-mail, CSRF e err
     }
     if (url.pathname.endsWith('/signup')) return reply(autoConfirm ? session() : identity());
     if (url.pathname.endsWith('/verify')) {
-      if (body.token_hash === 'expirado') return reply({ code: 'otp_expired', msg: 'expired' }, 403);
+      if (body.token_hash === expiredConfirmationFixture) return reply({ code: 'otp_expired', msg: 'expired' }, 403);
       return reply(session());
     }
     if (url.pathname.endsWith('/recover') || url.pathname.endsWith('/resend') || url.pathname.endsWith('/logout')) return reply({});
@@ -164,7 +166,8 @@ test('HTTP: autenticação, cookies, renovação, isolamento, e-mail, CSRF e err
     assert.equal(refreshed.status, 200);
     assert.ok(refreshed.headers.get('set-cookie'));
     assert.ok(calls.some(call => call.url.searchParams.get('grant_type') === 'refresh_token'));
-    assert.equal((await request('email/confirm', { token: 'expirado' })).status, 400);
+    assert.equal((await request('email/confirm', { token: expiredConfirmationFixture })).status, 400);
+    assert.ok(calls.some(call => call.body.token_hash === expiredConfirmationFixture && call.body.type === 'email'));
     const confirmation = await request('email/confirm', { token: 'valido' }, cookieA);
     assert.equal(confirmation.status, 204);
     assert.equal(confirmation.headers.get('set-cookie'), null);
